@@ -1,0 +1,64 @@
+# ==========================================
+# Fichiers de compilation (Build outputs)
+# ==========================================
+[Dd]ebug/
+[Rr]elease/
+bin/
+obj/
+*.o
+*.d
+*.su
+*.elf
+*.bin
+*.hex
+*.map
+*.list
+*.srec
+
+# ==========================================
+# STM32CubeIDE & Eclipse (Configuration locale)
+# ==========================================
+.settings/
+.launch
+.metadata/
+*.launch
+
+# ==========================================
+# STM32CubeMX (Rapports et sauvegarde)
+# ==========================================
+*.bak
+*.tmp
+*~
+
+# ==========================================
+# Keil uVision
+# ==========================================
+*.uvgui.*
+*.uvopt
+*.uvoptx
+*.dep
+*.build_log.htm
+*.htm
+*.lnp
+*.sct
+
+# ==========================================
+# IAR Embedded Workbench
+# ==========================================
+*.dep
+*.ewt
+*.ewd
+*.browse
+*.pbi
+*.pbd
+*.ded
+*.icf
+
+# ==========================================
+# Fichiers système & Éditeurs
+# ==========================================
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
+.cache/
