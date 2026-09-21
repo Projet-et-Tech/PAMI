@@ -21,8 +21,10 @@
 
 /* Private includes ----------------------------------------------------------*/
 /* USER CODE BEGIN Includes */
-#include <math.h>
-#include <stdbool.h>
+#include "types.h"
+#include "conf.h"
+#include "motor.h"
+#include "asserv.h"
 
 /* USER CODE END Includes */
 
@@ -49,64 +51,13 @@ TIM_HandleTypeDef htim4;
 TIM_HandleTypeDef htim5;
 
 /* USER CODE BEGIN PV */
-struct Moteur {
-    uint32_t count;
-    uint32_t prevCount;
-    int32_t delta;
-    uint32_t time;
-    uint32_t prevTime;
-    uint32_t deltaTime;
-    float vitesse;
-};
+Moteur_t motorTIM1;
+Moteur_t motorTIM4;
 
-struct Moteur motorTIM1;
-struct Moteur motorTIM4;
-struct Moteur* motor;
+PID_t pidTIM1;
+PID_t pidTIM4;
 
-uint16_t PULSE = 28; // OC timer pulse
-uint16_t startCount = 28;
-
-float freqCLK = 100000000;
-
-uint16_t consigne = 150; // RPM
-uint16_t valuePWM = 200;
-
-float rayonRoue = 0;
-float distanceParcourue = 0;
-float positionDepart = 0;
-
-struct PID {
-    float Kp;
-    float Ki;
-    float Kd;
-    float erreur;
-    float prevErreur;
-    float erreurIntegrale;
-    float erreurDerive;
-    float time;
-    float lastTime;
-    float elapsedTime;
-    float output;
-    float outputMax;
-    float outputMin;
-};
-
-struct PID motorTIM1PID = {
-    .Kp = 2,
-    .Ki = 0.2,
-    .Kd = 0,
-    .outputMax = 1000, // PWM max (saturation)
-    .outputMin = 0, // PWM min
-};
-
-struct PID motorTIM4PID = {
-    .Kp = 2,
-    .Ki = 0.2,
-    .Kd = 0,
-    .outputMax = 1000, // PWM max (saturation)
-    .outputMin = 0, // PWM min
-};
-struct PID* motorPID;
+float consigne = 150;
 
 /* USER CODE END PV */
 
@@ -119,10 +70,6 @@ static void MX_TIM4_Init(void);
 static void MX_TIM5_Init(void);
 static void MX_TIM3_Init(void);
 /* USER CODE BEGIN PFP */
-void calculVitesse(struct Moteur* motor, TIM_HandleTypeDef* htim);
-void calculPID(TIM_HandleTypeDef* htim);
-void calculOdometrie();
-// void TIM_IRQHandler(void);
 
 /* USER CODE END PFP */
 
@@ -130,89 +77,28 @@ void calculOdometrie();
 /* USER CODE BEGIN 0 */
 
 void HAL_TIM_OC_DelayElapsedCallback(TIM_HandleTypeDef *htim) {
+    u32 currentTime = htim5.Instance->CNT;
 
-    if (htim == &htim1) {
-        motor = &motorTIM1;
-        calculVitesse(motor, htim);
-    } else if (htim == &htim4) {
-        motor = &motorTIM4;
-        calculVitesse(motor, htim);
+    if (htim == motorTIM1.htimENC) {
+        calculVitesse(&motorTIM1, currentTime);
+    } else if (htim == motorTIM4.htimENC) {
+        calculVitesse(&motorTIM4, currentTime);
     }
     
     if (htim == &htim5) {
-        if (htim->Channel == TIM_CHANNEL_2) {
-            distanceParcourue = (2 * M_PI * rayonRoue * motorTIM1.count ) / (4.0f * 7 * 150);
-        } else {
-            if ((htim5.Instance->CNT - motorTIM1.prevTime) >= 2000000) {
-                calculVitesse(&motorTIM1, &htim1);
-                calculVitesse(&motorTIM4, &htim4);
-            }
-            calculPID(htim);
-            htim ->Instance->CCR1 = htim->Instance->CNT + 2000000;
+        if ((currentTime - motorTIM1.prevTime) >= PERIOD_UPDATE_PID) {
+            calculVitesse(&motorTIM1, currentTime);
+            calculVitesse(&motorTIM4, currentTime);
         }
+
+        calculPID(&pidTIM1, consigne, motorTIM1.vitesse);
+        calculPID(&pidTIM4, consigne, motorTIM4.vitesse);
+
+        __HAL_TIM_SET_COMPARE(motorTIM1.htimPWM, motorTIM1.channelPWM, pidTIM1.output);
+        __HAL_TIM_SET_COMPARE(motorTIM4.htimPWM, motorTIM4.channelPWM, pidTIM4.output);
+
+        htim ->Instance->CCR1 = htim->Instance->CNT + PERIOD_UPDATE_PID;
     }
-}
-
-void calculOdometrie() {
-    distanceParcourue = (2 * M_PI * rayonRoue * motorTIM1.count ) / (4.0f * 7 * 150);
-}
-
-void calculVitesse(struct Moteur* motor, TIM_HandleTypeDef* htim) {
-    static int isFirstTime = 1;
-
-    motor->time = htim5.Instance->CNT;
-    motor->count = htim->Instance->CNT;
-        
-    if(isFirstTime) {
-        motor->prevCount = motor->count;   
-        motor->prevTime = motor->time;
-        htim->Instance->CCR3 = htim->Instance->CNT + PULSE;
-        htim->Instance->CCR4 = htim->Instance->CNT - PULSE;
-        isFirstTime = 0;
-        return;
-    }             
-    
-    motor->delta = (int16_t)(motor->count - motor->prevCount);
-    motor->deltaTime =  (uint32_t)(motor->time - motor->prevTime);
-
-    motor->vitesse = (float)(motor->delta * 60.0f) / (4.0f * 7 * 150 * motor->deltaTime) * freqCLK;
-    motor->prevCount = motor->count;   
-    motor->prevTime = motor->time;
-    htim->Instance->CCR3 = htim->Instance->CNT + PULSE;
-    htim->Instance->CCR4 = htim->Instance->CNT - PULSE;
-}
-
-void calculPID(TIM_HandleTypeDef* htim) {
-    motorTIM1PID.erreur = consigne - motorTIM1.vitesse;
-    motorTIM4PID.erreur = consigne - (-motorTIM4.vitesse);
-
-    motorTIM1PID.erreurDerive = motorTIM1PID.erreur - motorTIM1PID.prevErreur;
-    motorTIM4PID.erreurDerive = motorTIM4PID.erreur - motorTIM4PID.prevErreur;
-
-    float outputTempTIM1 = motorTIM1PID.erreur * motorTIM1PID.Kp + motorTIM1PID.erreurIntegrale * motorTIM1PID.Ki + motorTIM1PID.erreurDerive * motorTIM1PID.Kd;
-    float outputTempTIM4 = motorTIM4PID.erreur * motorTIM4PID.Kp + motorTIM4PID.erreurIntegrale * motorTIM4PID.Ki + motorTIM4PID.erreurDerive * motorTIM4PID.Kd;
-
-    //** Clamping **//
-    bool overload1 = outputTempTIM1 >= motorTIM1PID.outputMax || outputTempTIM1 <= motorTIM1PID.outputMin;
-    bool overload4 = outputTempTIM4 >= motorTIM4PID.outputMax || outputTempTIM4 <= motorTIM4PID.outputMin;
-    if (!overload1) {
-        motorTIM1PID.erreurIntegrale += motorTIM1PID.erreur;
-    }
-    if (!overload4) {
-        motorTIM4PID.erreurIntegrale += motorTIM4PID.erreur;
-    }
-
-    motorTIM1PID.output = motorTIM1PID.erreur * motorTIM1PID.Kp + motorTIM1PID.erreurIntegrale * motorTIM1PID.Ki + motorTIM1PID.erreurDerive * motorTIM1PID.Kd;
-    motorTIM4PID.output = motorTIM4PID.erreur * motorTIM4PID.Kp + motorTIM4PID.erreurIntegrale * motorTIM4PID.Ki + motorTIM4PID.erreurDerive * motorTIM4PID.Kd;
-
-    motorTIM1PID.output = fmaxf(motorTIM1PID.outputMin, fminf(motorTIM1PID.outputMax, motorTIM1PID.output));
-    motorTIM4PID.output = fmaxf(motorTIM4PID.outputMin, fminf(motorTIM4PID.outputMax, motorTIM4PID.output));
-
-    __HAL_TIM_SET_COMPARE(&htim2, TIM_CHANNEL_1, motorTIM1PID.output);
-    __HAL_TIM_SET_COMPARE(&htim2, TIM_CHANNEL_4, motorTIM4PID.output);
-
-    motorTIM1PID.prevErreur = motorTIM1PID.erreur;
-    motorTIM4PID.prevErreur = motorTIM4PID.erreur;
 }
 
 /* USER CODE END 0 */
@@ -269,15 +155,21 @@ int main(void)
   HAL_TIM_OC_Start_IT(&htim5, TIM_CHANNEL_1);
   HAL_TIM_OC_Start_IT(&htim5, TIM_CHANNEL_2);
 
+  initMoteur(&motorTIM1, &htim1, &htim2, TIM_CHANNEL_1);
+  initMoteur(&motorTIM4, &htim4, &htim2, TIM_CHANNEL_4);
+
+  initPID(&pidTIM1, 2.0f, 0.2f, 0.0f, 0.0f, 1000.0f);
+  initPID(&pidTIM4, 2.0f, 0.2f, 0.0f, 0.0f, 1000.0f);
+
   /* USER CODE END 2 */
 
   /* Infinite loop */
   /* USER CODE BEGIN WHILE */
-  __HAL_TIM_SET_COUNTER(&htim1, startCount);
-  __HAL_TIM_SET_COUNTER(&htim4, startCount);
+  __HAL_TIM_SET_COUNTER(&htim1, PULSE_OFFSET);
+  __HAL_TIM_SET_COUNTER(&htim4, PULSE_OFFSET);
 
-  __HAL_TIM_SET_COMPARE(&htim2, TIM_CHANNEL_1, valuePWM);
-  __HAL_TIM_SET_COMPARE(&htim2, TIM_CHANNEL_4, valuePWM);
+  __HAL_TIM_SET_COMPARE(&htim2, TIM_CHANNEL_1, INIT_PWM_VAL);
+  __HAL_TIM_SET_COMPARE(&htim2, TIM_CHANNEL_4, INIT_PWM_VAL);
 
   HAL_GPIO_WritePin(GPIOA, GPIO_PIN_1, GPIO_PIN_RESET);
   HAL_GPIO_WritePin(GPIOA, GPIO_PIN_2, GPIO_PIN_SET);
@@ -645,11 +537,6 @@ static void MX_TIM5_Init(void)
   sConfigOC.OCPolarity = TIM_OCPOLARITY_HIGH;
   sConfigOC.OCFastMode = TIM_OCFAST_DISABLE;
   if (HAL_TIM_OC_ConfigChannel(&htim5, &sConfigOC, TIM_CHANNEL_1) != HAL_OK)
-  {
-    Error_Handler();
-  }
-  sConfigOC.Pulse = 1000000;
-  if (HAL_TIM_OC_ConfigChannel(&htim5, &sConfigOC, TIM_CHANNEL_2) != HAL_OK)
   {
     Error_Handler();
   }
