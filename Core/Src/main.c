@@ -21,10 +21,12 @@
 
 /* Private includes ----------------------------------------------------------*/
 /* USER CODE BEGIN Includes */
+#include "stm32f4xx_hal_tim.h"
 #include "types.h"
 #include "conf.h"
 #include "motor.h"
 #include "asserv.h"
+#include "odometrie.h"
 
 /* USER CODE END Includes */
 
@@ -57,7 +59,12 @@ Moteur_t motorTIM4;
 PID_t pidTIM1;
 PID_t pidTIM4;
 
-float consigne = 150;
+Odometrie_t robotPos;
+
+float distanceCible = 1.0f;
+bool testEnCours = true;
+
+float consigne = 50;
 
 /* USER CODE END PV */
 
@@ -86,18 +93,38 @@ void HAL_TIM_OC_DelayElapsedCallback(TIM_HandleTypeDef *htim) {
     }
     
     if (htim == &htim5) {
-        if ((currentTime - motorTIM1.prevTime) >= PERIOD_UPDATE_PID) {
-            calculVitesse(&motorTIM1, currentTime);
-            calculVitesse(&motorTIM4, currentTime);
+        if (htim->Channel == HAL_TIM_ACTIVE_CHANNEL_2) {
+
+            calculDeltaOdometrie(&motorTIM1);
+            calculDeltaOdometrie(&motorTIM4);
+
+            calculOdometrie(&robotPos, -motorTIM4.deltaOdo, motorTIM1.deltaOdo);
+
+            if (testEnCours && (robotPos.distanceTotale >= distanceCible)) {
+                testEnCours = false;
+                consigne = 0.0f;
+            }
+
+            htim ->Instance->CCR2 = htim->Instance->CNT + PERIOD_UPDATE_ODO;
+        } else {
+            if ((currentTime - motorTIM1.prevTime) >= PERIOD_UPDATE_PID) {
+                calculVitesse(&motorTIM1, currentTime);
+                calculVitesse(&motorTIM4, currentTime);
+            }
+
+            if (testEnCours) {
+                calculPID(&pidTIM1, consigne, motorTIM1.vitesse);
+                calculPID(&pidTIM4, consigne, -motorTIM4.vitesse);
+
+                __HAL_TIM_SET_COMPARE(motorTIM1.htimPWM, motorTIM1.channelPWM, pidTIM1.output);
+                __HAL_TIM_SET_COMPARE(motorTIM4.htimPWM, motorTIM4.channelPWM, pidTIM4.output);
+            } else {
+                __HAL_TIM_SET_COMPARE(motorTIM1.htimPWM, motorTIM1.channelPWM, 0);
+                __HAL_TIM_SET_COMPARE(motorTIM4.htimPWM, motorTIM4.channelPWM, 0);
+            }
+
+            htim ->Instance->CCR1 = htim->Instance->CNT + PERIOD_UPDATE_PID;
         }
-
-        calculPID(&pidTIM1, consigne, motorTIM1.vitesse);
-        calculPID(&pidTIM4, consigne, motorTIM4.vitesse);
-
-        __HAL_TIM_SET_COMPARE(motorTIM1.htimPWM, motorTIM1.channelPWM, pidTIM1.output);
-        __HAL_TIM_SET_COMPARE(motorTIM4.htimPWM, motorTIM4.channelPWM, pidTIM4.output);
-
-        htim ->Instance->CCR1 = htim->Instance->CNT + PERIOD_UPDATE_PID;
     }
 }
 
@@ -158,8 +185,10 @@ int main(void)
   initMoteur(&motorTIM1, &htim1, &htim2, TIM_CHANNEL_1);
   initMoteur(&motorTIM4, &htim4, &htim2, TIM_CHANNEL_4);
 
-  initPID(&pidTIM1, 2.0f, 0.2f, 0.0f, 0.0f, 1000.0f);
-  initPID(&pidTIM4, 2.0f, 0.2f, 0.0f, 0.0f, 1000.0f);
+  initPID(&pidTIM1, 12.0f, 1.2f, 0.0f, 0.0f, 1000.0f);
+  initPID(&pidTIM4, 12.0f, 1.2f, 0.0f, 0.0f, 1000.0f);
+
+  initOdometrie(&robotPos);
 
   /* USER CODE END 2 */
 
@@ -537,6 +566,11 @@ static void MX_TIM5_Init(void)
   sConfigOC.OCPolarity = TIM_OCPOLARITY_HIGH;
   sConfigOC.OCFastMode = TIM_OCFAST_DISABLE;
   if (HAL_TIM_OC_ConfigChannel(&htim5, &sConfigOC, TIM_CHANNEL_1) != HAL_OK)
+  {
+    Error_Handler();
+  }
+  sConfigOC.Pulse = 1000000;
+  if (HAL_TIM_OC_ConfigChannel(&htim5, &sConfigOC, TIM_CHANNEL_2) != HAL_OK)
   {
     Error_Handler();
   }

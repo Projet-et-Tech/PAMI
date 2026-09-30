@@ -46,6 +46,7 @@ target_link_directories(${CMAKE_PROJECT_NAME} PRIVATE
 target_sources(${CMAKE_PROJECT_NAME} PRIVATE
     # Add user sources here
     Core/Src/Asserv/asserv.c
+    Core/Src/Asserv/odometrie.c
     Core/Src/Motor/motor.c
 )
 

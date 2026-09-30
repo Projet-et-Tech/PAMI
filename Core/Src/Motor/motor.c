@@ -7,6 +7,8 @@ void initMoteur(Moteur_t* m, TIM_HandleTypeDef* enc, TIM_HandleTypeDef* pwm, u32
     m->channelPWM = channel;
     m->isFirstTime = true;
     m->vitesse = 0.0f; // init correct pour les mesures
+
+    m->prevCountOdo = (i32)enc->Instance->CNT;
 }
 
 void calculVitesse(Moteur_t* m, u32 currentTime) {

@@ -17,6 +17,9 @@ typedef struct {
     u32 time, prevTime, deltaTime;
     float vitesse;
 
+    i32 countOdo, prevCountOdo;
+    i32 deltaOdo;
+
     bool isFirstTime;
 } Moteur_t;
 
