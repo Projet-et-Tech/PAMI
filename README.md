@@ -1,59 +1,68 @@
-# README - PAMI
+# PAMI
 
-## Objectif
+Micrologiciel STM32 pour un robot mobile à deux moteurs, conçu pour le STM32F411CEU6. L'application actuelle lit les codeurs incrémentaux des moteurs, exécute des boucles PID de régulation de vitesse et estime la pose du robot ainsi que la distance parcourue.
 
-`PAMI.c` contient la logique de contrôle d'un Petit Actionneur Mobile Indépendant (PAMI) sur Raspberry Pi Pico. Il gère :
-- les moteurs (deux moteurs A/B),
-- un capteur ultrason (TRIG / ECHO),
-- deux capteurs suiveurs de ligne (entrées ADC),
-- un actionneur (main) piloté en PWM,
-- une tirette de démarrage
-- un interrupteur de côté.
+## Fonctionnement actuel
 
-Le programme utilise le PWM pour piloter les moteurs, des interruptions pour mesurer l'écho ultrason et des timers répétés pour des tâches périodiques. La boucle principale lit les capteurs et applique la logique de déplacement.
+Au démarrage, `main()` initialise la bibliothèque HAL STM32, l'horloge, les GPIO et les timers. Il active la lecture des codeurs sur TIM1 et TIM4, les sorties PWM sur TIM2 ainsi que les interruptions de comparaison de sortie utilisées pour mettre à jour la vitesse et l'odométrie. Le callback d'interruption met à jour les vitesses des moteurs et les sorties PID toutes les 20 ms, et l'odométrie toutes les 10 ms. La cible de test actuelle est de 1 m ; lorsque la distance estimée l'atteint, le micrologiciel met la consigne de vitesse à zéro et désactive les sorties PWM.
 
-## Constantes et seuils clés
-- MAX_DISTANCE — distance ultrason utilisée pour ralentir
-- MIN_DISTANCE — en dessous, les moteurs sont arrêtés (progress = 0)
-- SEUIL_BLANC — seuil pour détecter une ligne blanche
-- TEMPS_MAX — durée maximale (ms) hors ligne avant arrêt logique
-- DELAY_DEMARRAGE — délai de démarrage après tirage de la tirette (obligatoire en match)
-- DELAY_FOCUS — délai long utilisé pour changer de stratégie de suivi
+La boucle principale est actuellement vide. La consigne de vitesse et la distance cible sont des valeurs de test définies dans `Core/Src/main.c` ; elles ne sont pas encore configurables via une interface.
 
-## Fonctions importantes et leur rôle
+## Fichiers personnalisés du micrologiciel
 
-- set_pwm(num_mot, pwm)
-  - Définit le duty-cycle pour le moteur A ou B via `pwm_set_chan_level` et active la tranche PWM.
-  - Remarque : la valeur de duty est multipliée par 256 dans le code source. Le wrap PWM est fixé à 65465.
+Ces fichiers contiennent la logique applicative propre au projet. `main.c` est une structure générée par CubeMX ; le code d'initialisation et de contrôle de l'application se trouve dans ses sections réservées au code utilisateur :
 
-- set_forward / set_backward
-  - Pilotent les pins de direction (IN1/IN2 pour A, IN3/IN4 pour B).
+| Fichier | Rôle |
+| --- | --- |
+| [`Core/Src/Motor/motor.c`](Core/Src/Motor/motor.c) / [`Core/Inc/Motor/motor.h`](Core/Inc/Motor/motor.h) | État des moteurs, mesure de vitesse par codeur et association des timers de codeur et de PWM. |
+| [`Core/Src/Asserv/asserv.c`](Core/Src/Asserv/asserv.c) / [`Core/Inc/Asserv/asserv.h`](Core/Inc/Asserv/asserv.h) | Régulateur PID de vitesse avec limitation de la sortie. |
+| [`Core/Src/Asserv/odometrie.c`](Core/Src/Asserv/odometrie.c) / [`Core/Inc/Asserv/odometrie.h`](Core/Inc/Asserv/odometrie.h) | Conversion des deltas des codeurs et estimation de la pose et de la distance d'un robot à entraînement différentiel. |
+| [`Core/Inc/Utils/conf.h`](Core/Inc/Utils/conf.h) | Périodes d'horloge et de timers, et constantes mécaniques utilisées pour les calculs de vitesse et d'odométrie. |
+| [`Core/Inc/Utils/types.h`](Core/Inc/Utils/types.h) | Alias d'entiers de taille fixe utilisés par les modules du micrologiciel. |
+| [`Core/Src/main.c`](Core/Src/main.c) | Initialisation de l'application, callback d'interruption des timers, consigne de test actuelle et initialisation des périphériques. |
 
-- control_moteur(num_moteur, consigne)
-  - Contrôle haut niveau du moteur : consigne positive => avant, négative => arrière.
+Le dossier `Drivers/` contient les sources STM32 CMSIS et HAL. La configuration des périphériques est également décrite dans [`STM32Project.ioc`](STM32Project.ioc), et la disposition mémoire du linker dans [`STM32F411XX_FLASH.ld`](STM32F411XX_FLASH.ld).
 
-- demarrage()
-  - Applique `pwma`/`pwmb` aux moteurs et met le sens avant.
+## Configuration matérielle
 
-- actionneur()
-  - Déplace l'actionneur en changeant le PWM puis en appelant `tempo_ms()` (délai bloquant).
+La configuration CubeMX cible un STM32F411CEU6. Affectation actuelle des timers et des broches :
 
-- measure_distance()
-  - Génère une impulsion TRIG de 10 µs ; la mesure réelle (durée ECHO) est traitée dans l'IRQ.
+| Fonction | Périphérique / broches |
+| --- | --- |
+| Codeur du moteur 1 | TIM1, PA8 / PA9 |
+| Codeur du moteur 2 | TIM4, PB6 / PB7 |
+| Sorties PWM des moteurs | TIM2 CH1 (PA0) et CH4 (PA3) |
+| Sorties de direction des moteurs | PA1 / PA2 et PA4 / PA5 |
+| Horloge système | 100 MHz, générée à partir de l'oscillateur interne HSI et de la PLL |
 
-- tempo_ms(ms)
-  - Attente active utilisant `get_absolute_time()` et `tight_loop_contents()` — bloque l'exécution.
+Avant de connecter le matériel, vérifiez le câblage de la carte à l'aide du fichier `.ioc` et de `Core/Src/stm32f4xx_hal_msp.c`.
 
-## Comportement de la boucle principale (blocs importants)
+## Compilation
 
-1) Attente de la tirette : le code boucle sur `flagTIRETTE` et affiche l'état de la pin jusqu'au démarrage.
+Installez CMake 3.22 ou une version ultérieure, Ninja et la chaîne de compilation GNU Arm Embedded (`arm-none-eabi-gcc`, `arm-none-eabi-g++`, `arm-none-eabi-objcopy` et `arm-none-eabi-size`), puis assurez-vous que ces outils sont accessibles via `PATH`.
 
-2) `tempo_ms(DELAY_DEMARRAGE)` — délai de démarrage bloquant.
+Pour configurer et compiler la version Debug :
 
-3) Appel à `init_all()` puis `demarrage()` pour lancer les moteurs.
+```sh
+cmake --preset Debug
+cmake --build --preset Debug
+```
 
-4) Boucle : à chaque itération :
-- lecture des capteurs (ultrason, suiveurs de ligne),
-- ajustement des moteurs selon la distance mesurée,
-- logique de suivi de ligne avec temporisation pour perte de ligne,
-- gestion de l'actionneur,
+Pour compiler une version Release optimisée :
+
+```sh
+cmake --preset Release
+cmake --build --preset Release
+```
+
+Les fichiers générés se trouvent dans `build/Debug` ou `build/Release` ; l'image firmware liée porte l'extension `.elf`. Ce dépôt ne définit actuellement aucune procédure de flashage ni de test sur matériel.
+
+## Configuration et étalonnage
+
+Avant tout essai sur le robot, vérifiez les valeurs propres au projet dans `Core/Inc/Utils/conf.h` :
+
+- Rayon des roues et entraxe (`RAYON_ROUE_M`, `ENTRAXE_ROUE`)
+- Mode des codeurs, nombre de comptes par tour moteur et rapport de réduction
+- Intervalles de mise à jour des timers et décalage des impulsions des codeurs
+
+La consigne de vitesse, les gains PID et la distance cible du test actuel sont initialisés dans `Core/Src/main.c`. Ces valeurs ainsi que les constantes des roues et des codeurs doivent correspondre au matériel pour obtenir une régulation et une odométrie fiables.
